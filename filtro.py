@@ -1,14 +1,12 @@
+import json
+import sqlite3
+
 SUELDO_MINIMO = 1130
 
-ofertas = [
-    {"puesto": "Practicante de Sistemas", "modalidad": "Remoto", "sueldo": None},
-    {"puesto": "Analista Junior", "modalidad": "Presencial", "sueldo": 1500},
-    {"puesto": "Practicante de Datos", "modalidad": "Híbrido", "sueldo": 1200},
-    {"puesto": "Practicante de Datos", "modalidad": "Remoto", "sueldo": 1300},
-    {"puesto": "Trainee Backend", "modalidad": "Híbrido", "sueldo": 1800},
-    {"puesto": "Analista Junior", "modalidad": "Remoto", "sueldo": None},
-    {"puesto": "Asistente TI", "modalidad": "Remoto", "sueldo": 900},
-]
+
+def cargar_ofertas(ruta):
+    with open(ruta, "r", encoding="utf-8") as archivo:
+        return json.load(archivo)
 
 
 def evaluar(oferta):
@@ -21,17 +19,7 @@ def evaluar(oferta):
     return "aprobada", "cumple"
 
 
-aprobadas = []
-
-for oferta in ofertas:
-    resultado, motivo = evaluar(oferta)
-    print(resultado.upper(), "|", motivo, "|", oferta["puesto"], "|", oferta["modalidad"], "|", oferta["sueldo"])
-    if resultado == "aprobada":
-        aprobadas.append(oferta)
-
-print("Total aprobadas:", len(aprobadas))
-
-import sqlite3
+ofertas = cargar_ofertas("ofertas.json")
 
 conexion = sqlite3.connect("ofertas.db")
 cursor = conexion.cursor()
@@ -49,16 +37,24 @@ cursor.execute("""
 
 cursor.execute("DELETE FROM evaluaciones")
 
+aprobadas = []
+
 for oferta in ofertas:
     resultado, motivo = evaluar(oferta)
+    print(resultado.upper(), "|", motivo, "|", oferta["puesto"], "|", oferta["modalidad"], "|", oferta["sueldo"])
     cursor.execute(
         "INSERT INTO evaluaciones (puesto, modalidad, sueldo, resultado, motivo) VALUES (?, ?, ?, ?, ?)",
         (oferta["puesto"], oferta["modalidad"], oferta["sueldo"], resultado, motivo),
     )
+    if resultado == "aprobada":
+        aprobadas.append(oferta)
 
 conexion.commit()
 
+print("Total aprobadas:", len(aprobadas))
 print("--- Resumen guardado en la base ---")
 cursor.execute("SELECT resultado, motivo, COUNT(*) FROM evaluaciones GROUP BY resultado, motivo")
 for fila in cursor.fetchall():
     print(fila)
+
+conexion.close()
