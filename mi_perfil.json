@@ -1,0 +1,18 @@
+{
+  "niveles_objetivo": ["Practicante", "Trainee", "Junior"],
+  "modalidades_permitidas": ["Remoto", "Híbrido", "No especificado"],
+  "sueldo_minimo": 1130,
+  "skills_actuales": [
+    "python",
+    "sql",
+    "sqlite",
+    "mysql",
+    "excel",
+    "power bi",
+    "git",
+    "fastapi",
+    "html",
+    "css",
+    "bootstrap"
+  ]
+}

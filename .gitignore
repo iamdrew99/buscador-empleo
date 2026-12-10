@@ -1,3 +1,6 @@
-ofertas.db
-__pycache__/
+.venv/
 .env
+ofertas.db
+ofertas_crudas.json
+ofertas_estructuradas.json
+__pycache__/
