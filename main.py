@@ -1,6 +1,8 @@
 from recolector import recolectar_ofertas, guardar_json
 from extractor import procesar_ofertas
 from evaluador import guardar_y_reportar
+from reporte_pdf import generar_pdf
+from enviar_correo import enviar_reporte_pdf
 
 
 def ejecutar_pipeline():
@@ -13,6 +15,12 @@ def ejecutar_pipeline():
 
     print("\n=== 3. EVALUANDO CONTRA MI PERFIL ===")
     guardar_y_reportar()
+
+    print("\n=== 4. GENERANDO REPORTE PDF ===")
+    generar_pdf()
+
+    print("\n=== 5. ENVIANDO CORREO ===")
+    enviar_reporte_pdf()
 
 
 if __name__ == "__main__":

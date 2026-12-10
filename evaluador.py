@@ -1,6 +1,25 @@
 import json
 import sqlite3
 
+SINONIMOS = {
+    "apis": "apis rest",
+    "api rest": "apis rest",
+    "rest api": "apis rest",
+    "ms excel": "excel",
+    "microsoft excel": "excel",
+    "powerbi": "power bi",
+    "postgres": "postgresql",
+    "js": "javascript",
+    "node": "node.js",
+    "reactjs": "react",
+    "vuejs": "vue.js",
+}
+
+
+def normalizar_skill(nombre):
+    limpio = (nombre or "").strip().lower()
+    return SINONIMOS.get(limpio, limpio)
+
 
 def cargar_json(ruta):
     with open(ruta, "r", encoding="utf-8") as f:
@@ -48,9 +67,9 @@ def evaluar_oferta(oferta, perfil):
     sueldo = oferta.get("sueldo_monto")
     moneda = oferta.get("sueldo_moneda")
 
-    skills_usuario = {s.strip().lower() for s in perfil["skills_actuales"]}
+    skills_usuario = {normalizar_skill(s) for s in perfil["skills_actuales"]}
     obligatorios = {
-        s["nombre"].strip().lower()
+        normalizar_skill(s["nombre"])
         for s in oferta.get("skills", [])
         if s.get("obligatorio") and s.get("nombre")
     }
@@ -124,7 +143,7 @@ def guardar_y_reportar():
         cursor.execute("DELETE FROM oferta_skills WHERE oferta_id = ?", (oferta_id,))
 
         for s in oferta.get("skills", []):
-            nombre = (s.get("nombre") or "").strip().lower()
+            nombre = normalizar_skill(s.get("nombre"))
             if not nombre:
                 continue
             cursor.execute(
