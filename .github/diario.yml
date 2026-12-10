@@ -4,7 +4,7 @@ on:
   schedule:
     # 13:00 UTC = 8:00 AM hora Perú (UTC-5)
     - cron: "0 13 * * *"
-  workflow_dispatch: # Permite ejecutarlo manualmente con un botón
+  workflow_dispatch:
 
 permissions:
   contents: write
