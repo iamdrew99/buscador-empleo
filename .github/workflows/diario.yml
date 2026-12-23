@@ -53,4 +53,5 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -f ofertas.db reporte_diario.pdf reporte_semanal.pdf 2>/dev/null || git add -f ofertas.db reporte_diario.pdf
           git commit -m "chore: actualiza BD y reportes PDF" || echo "Sin cambios"
+          git pull --rebase --autostash origin ${{ github.ref_name }}
           git push
