@@ -2,9 +2,16 @@ name: Buscador de Empleo Diario
 
 on:
   schedule:
-    # 13:00 UTC = 8:00 AM hora Perú (UTC-5)
+    # 13:00 UTC = 8:00 AM hora Peru (UTC-5)
     - cron: "0 13 * * *"
+    # 13:30 UTC los lunes = 8:30 AM hora Peru (reporte semanal)
+    - cron: "30 13 * * 1"
   workflow_dispatch:
+    inputs:
+      modo:
+        description: "diario o semanal"
+        required: true
+        default: "diario"
 
 permissions:
   contents: write
@@ -25,18 +32,25 @@ jobs:
       - name: Instalar dependencias
         run: pip install -r requirements.txt
 
-      - name: Ejecutar pipeline completo
+      - name: Ejecutar pipeline
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           EMAIL_EMISOR: ${{ secrets.EMAIL_EMISOR }}
           EMAIL_APP_PASSWORD: ${{ secrets.EMAIL_APP_PASSWORD }}
           EMAIL_DESTINO: ${{ secrets.EMAIL_DESTINO }}
-        run: python main.py
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "${{ github.event.schedule }}" = "30 13 * * 1" ]; then
+            python main.py semanal
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            python main.py "${{ inputs.modo }}"
+          else
+            python main.py diario
+          fi
 
-      - name: Guardar reporte PDF en el repositorio
+      - name: Guardar BD y reportes PDF en el repositorio
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add -f reporte_diario.pdf
-          git commit -m "chore: actualiza reporte diario PDF" || echo "Sin cambios en el PDF"
+          git add -f ofertas.db reporte_diario.pdf reporte_semanal.pdf 2>/dev/null || git add -f ofertas.db reporte_diario.pdf
+          git commit -m "chore: actualiza BD y reportes PDF" || echo "Sin cambios"
           git push

@@ -1,6 +1,7 @@
 import sqlite3
 from datetime import datetime
 from fpdf import FPDF
+from evaluador import inicializar_db
 
 
 def limpiar(texto):
@@ -9,25 +10,44 @@ def limpiar(texto):
     return str(texto).encode("latin-1", "replace").decode("latin-1")
 
 
-def generar_pdf(ruta_db="ofertas.db", ruta_salida="reporte_diario.pdf"):
+def generar_pdf(
+    ruta_db="ofertas.db",
+    ruta_salida="reporte_diario.pdf",
+    empresa=None,
+    puesto=None,
+    desde_fecha=None,
+    solo_no_reportadas=True,
+    marcar_reportadas=True,
+    limite=20,
+):
     conexion = sqlite3.connect(ruta_db)
+    inicializar_db(conexion)
     cursor = conexion.cursor()
 
     pdf = FPDF()
     pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_page()
-    ancho = pdf.epw  # Ancho útil real de la página
+    ancho = pdf.epw
 
-    # Encabezado
     fecha = datetime.now().strftime("%d/%m/%Y %H:%M")
     pdf.set_font("Helvetica", "B", 16)
     pdf.cell(ancho, 10, limpiar("Radar de Empleo TI - Reporte Diario"), new_x="LMARGIN", new_y="NEXT")
     pdf.set_font("Helvetica", "", 10)
     pdf.set_text_color(100, 100, 100)
     pdf.cell(ancho, 6, limpiar(f"Actualizado: {fecha}"), new_x="LMARGIN", new_y="NEXT")
+
+    filtros = []
+    if empresa:
+        filtros.append(f"empresa~{empresa}")
+    if puesto:
+        filtros.append(f"puesto~{puesto}")
+    if desde_fecha:
+        filtros.append(f"desde={desde_fecha}")
+    if filtros:
+        pdf.cell(ancho, 5, limpiar("Filtros: " + ", ".join(filtros)), new_x="LMARGIN", new_y="NEXT")
     pdf.ln(4)
 
-    # Sección 1: Top 15 Skills
+    # Seccion 1: Top 15 Skills
     pdf.set_text_color(0, 0, 0)
     pdf.set_font("Helvetica", "B", 13)
     pdf.cell(ancho, 8, limpiar("1. Top 15 Skills mas solicitados"), new_x="LMARGIN", new_y="NEXT")
@@ -40,38 +60,67 @@ def generar_pdf(ruta_db="ofertas.db", ruta_salida="reporte_diario.pdf"):
         ORDER BY total DESC
         LIMIT 15
     """)
-    for skill, total, oblig, niveles in cursor.fetchall():
-        linea = f"- {skill.upper()}: {total} ofertas ({oblig} oblig.) | Niveles: {niveles}"
+    skills = cursor.fetchall()
+    if not skills:
+        pdf.multi_cell(ancho, 6, limpiar("- Sin datos de skills todavia."), new_x="LMARGIN", new_y="NEXT")
+    for skill, total, oblig, niveles in skills:
+        linea = f"- {skill.upper()}: {total} ofertas ({oblig or 0} oblig.) | Niveles: {niveles or 'no especificado'}"
         pdf.multi_cell(ancho, 6, limpiar(linea), new_x="LMARGIN", new_y="NEXT")
 
     pdf.ln(6)
 
-    # Sección 2: Ofertas recomendadas
+    # Seccion 2: Ofertas nuevas sin repetir
     pdf.set_font("Helvetica", "B", 13)
-    pdf.cell(ancho, 8, limpiar("2. Ofertas ordenadas por compatibilidad"), new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(ancho, 8, limpiar("2. Ofertas nuevas por compatibilidad"), new_x="LMARGIN", new_y="NEXT")
     pdf.ln(2)
 
-    cursor.execute("""
-        SELECT estado, match_porcentaje, puesto, empresa, modalidad, ingles, skills_faltantes, url
+    condiciones = ["estado != 'descartada'"]
+    params = []
+    if solo_no_reportadas:
+        condiciones.append("COALESCE(reportado_en_pdf, 0) = 0")
+    if empresa:
+        condiciones.append("LOWER(COALESCE(empresa, '')) LIKE ?")
+        params.append(f"%{empresa.lower()}%")
+    if puesto:
+        condiciones.append("LOWER(COALESCE(puesto, '')) LIKE ?")
+        params.append(f"%{puesto.lower()}%")
+    if desde_fecha:
+        condiciones.append("COALESCE(fecha_publicacion, substr(fecha_visto, 1, 10)) >= ?")
+        params.append(desde_fecha)
+
+    sql = f"""
+        SELECT id, estado, match_porcentaje, puesto, empresa, modalidad, ingles, skills_faltantes, url, fecha_publicacion
         FROM ofertas
-        WHERE estado != 'descartada'
-        ORDER BY match_porcentaje DESC
-        LIMIT 20
-    """)
+        WHERE {' AND '.join(condiciones)}
+        ORDER BY match_porcentaje DESC, id DESC
+        LIMIT ?
+    """
+    params.append(limite)
+    cursor.execute(sql, params)
     ofertas = cursor.fetchall()
 
+    ids_incluidos = []
     if not ofertas:
         pdf.set_font("Helvetica", "", 10)
-        pdf.cell(ancho, 6, limpiar("No hay ofertas compatibles por ahora."), new_x="LMARGIN", new_y="NEXT")
+        pdf.cell(ancho, 6, limpiar("No hay ofertas nuevas sin reportar hoy."), new_x="LMARGIN", new_y="NEXT")
 
-    for estado, match, puesto, empresa, modalidad, ingles, faltantes, url in ofertas:
+    for oferta_id, estado, match, puesto_txt, empresa_txt, modalidad, ingles, faltantes, url, fecha_pub in ofertas:
+        ids_incluidos.append(oferta_id)
+        fecha_txt = fecha_pub or "sin fecha"
+
         pdf.set_font("Helvetica", "B", 11)
         pdf.set_text_color(20, 60, 120)
-        pdf.multi_cell(ancho, 6, limpiar(f"[{estado.upper()} | {match}%] {puesto}"), new_x="LMARGIN", new_y="NEXT")
+        pdf.multi_cell(ancho, 6, limpiar(f"[{estado.upper()} | {match}%] {puesto_txt}"), new_x="LMARGIN", new_y="NEXT")
 
         pdf.set_font("Helvetica", "", 10)
         pdf.set_text_color(0, 0, 0)
-        pdf.multi_cell(ancho, 5, limpiar(f"Empresa: {empresa} | {modalidad} | Ingles: {ingles}"), new_x="LMARGIN", new_y="NEXT")
+        pdf.multi_cell(
+            ancho,
+            5,
+            limpiar(f"Empresa: {empresa_txt} | {modalidad} | Ingles: {ingles} | Pub: {fecha_txt}"),
+            new_x="LMARGIN",
+            new_y="NEXT",
+        )
 
         if faltantes:
             pdf.set_text_color(160, 40, 40)
@@ -85,9 +134,18 @@ def generar_pdf(ruta_db="ofertas.db", ruta_salida="reporte_diario.pdf"):
         pdf.set_text_color(0, 0, 0)
         pdf.ln(4)
 
-    conexion.close()
     pdf.output(ruta_salida)
-    print(f"\nPDF generado correctamente: {ruta_salida}")
+
+    if marcar_reportadas and ids_incluidos:
+        placeholders = ",".join("?" for _ in ids_incluidos)
+        cursor.execute(
+            f"UPDATE ofertas SET reportado_en_pdf = 1 WHERE id IN ({placeholders})",
+            ids_incluidos,
+        )
+        conexion.commit()
+
+    conexion.close()
+    print(f"\nPDF generado correctamente: {ruta_salida} ({len(ids_incluidos)} ofertas nuevas)")
 
 
 if __name__ == "__main__":

@@ -45,7 +45,10 @@ def inicializar_db(conexion):
             match_porcentaje REAL,
             estado TEXT,
             motivo TEXT,
-            skills_faltantes TEXT
+            skills_faltantes TEXT,
+            fecha_publicacion TEXT,
+            fecha_visto TEXT DEFAULT CURRENT_TIMESTAMP,
+            reportado_en_pdf INTEGER DEFAULT 0
         )
     """)
     cursor.execute("""
@@ -58,6 +61,10 @@ def inicializar_db(conexion):
             FOREIGN KEY (oferta_id) REFERENCES ofertas(id)
         )
     """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_ofertas_empresa ON ofertas(empresa)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_ofertas_puesto ON ofertas(puesto)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_ofertas_fecha_pub ON ofertas(fecha_publicacion)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_ofertas_reportado ON ofertas(reportado_en_pdf)")
     conexion.commit()
 
 
@@ -98,28 +105,62 @@ def evaluar_oferta(oferta, perfil):
         return match_pct, "reforzar_skills", "brecha alta", faltantes
 
 
-def guardar_y_reportar():
+def _cargar_mapa_fechas_crudas(ruta_crudo="ofertas_crudas.json"):
+    try:
+        crudas = cargar_json(ruta_crudo)
+    except FileNotFoundError:
+        return {}
+
+    mapa = {}
+    for item in crudas:
+        url = item.get("url")
+        if not url:
+            continue
+        fecha = (
+            item.get("fecha_publicacion")
+            or item.get("date_posted")
+            or item.get("fecha")
+        )
+        if fecha:
+            mapa[url] = str(fecha)[:10]
+    return mapa
+
+
+def guardar_y_reportar(ruta_db="ofertas.db"):
     perfil = cargar_json("mi_perfil.json")
     ofertas = cargar_json("ofertas_estructuradas.json")
+    fechas_crudas = _cargar_mapa_fechas_crudas()
 
-    conexion = sqlite3.connect("ofertas.db")
+    conexion = sqlite3.connect(ruta_db)
     inicializar_db(conexion)
     cursor = conexion.cursor()
 
     for oferta in ofertas:
         match_pct, estado, motivo, faltantes = evaluar_oferta(oferta, perfil)
+        fecha_pub = (
+            oferta.get("fecha_publicacion")
+            or fechas_crudas.get(oferta["url"])
+        )
+        if fecha_pub:
+            fecha_pub = str(fecha_pub)[:10]
 
         cursor.execute("""
             INSERT INTO ofertas (
                 url, portal, puesto, empresa, nivel_puesto, modalidad,
                 experiencia_anios_min, ingles, sueldo_monto, sueldo_moneda,
-                resumen_breve, match_porcentaje, estado, motivo, skills_faltantes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                resumen_breve, match_porcentaje, estado, motivo, skills_faltantes,
+                fecha_publicacion, fecha_visto, reportado_en_pdf
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, 0)
             ON CONFLICT(url) DO UPDATE SET
+                portal = COALESCE(excluded.portal, ofertas.portal),
+                puesto = COALESCE(excluded.puesto, ofertas.puesto),
+                empresa = COALESCE(excluded.empresa, ofertas.empresa),
                 match_porcentaje = excluded.match_porcentaje,
                 estado = excluded.estado,
                 motivo = excluded.motivo,
-                skills_faltantes = excluded.skills_faltantes
+                skills_faltantes = excluded.skills_faltantes,
+                fecha_publicacion = COALESCE(excluded.fecha_publicacion, ofertas.fecha_publicacion),
+                fecha_visto = CURRENT_TIMESTAMP
         """, (
             oferta["url"],
             oferta.get("portal"),
@@ -136,6 +177,7 @@ def guardar_y_reportar():
             estado,
             motivo,
             ", ".join(faltantes),
+            fecha_pub,
         ))
 
         cursor.execute("SELECT id FROM ofertas WHERE url = ?", (oferta["url"],))
@@ -153,7 +195,7 @@ def guardar_y_reportar():
 
     conexion.commit()
 
-    print("\n=== TOP 15 SKILLS MÁS SOLICITADOS (Y NIVEL QUE PIDEN) ===")
+    print("\n=== TOP 15 SKILLS MAS SOLICITADOS (Y NIVEL QUE PIDEN) ===")
     cursor.execute("""
         SELECT
             skill,
@@ -170,19 +212,50 @@ def guardar_y_reportar():
 
     print("\n=== OFERTAS ORDENADAS POR COMPATIBILIDAD ===")
     cursor.execute("""
-        SELECT estado, match_porcentaje, puesto, empresa, modalidad, ingles, skills_faltantes, url
+        SELECT estado, match_porcentaje, puesto, empresa, modalidad, ingles, skills_faltantes, url, fecha_publicacion
         FROM ofertas
         WHERE estado != 'descartada'
         ORDER BY match_porcentaje DESC
         LIMIT 15
     """)
-    for estado, match, puesto, empresa, modalidad, ingles, faltantes, url in cursor.fetchall():
-        print(f"\n  [{estado.upper()} | {match}%] {puesto} - {empresa} ({modalidad} | Inglés: {ingles})")
+    for estado, match, puesto, empresa, modalidad, ingles, faltantes, url, fecha_pub in cursor.fetchall():
+        fecha_txt = fecha_pub or "sin fecha"
+        print(f"\n  [{estado.upper()} | {match}%] {puesto} - {empresa} ({modalidad} | Ingles: {ingles} | Pub: {fecha_txt})")
         if faltantes:
             print(f"     Te falta reforzar: {faltantes}")
         print(f"     Link: {url}")
 
     conexion.close()
+
+
+def buscar_ofertas(ruta_db="ofertas.db", empresa=None, puesto=None, desde_fecha=None, solo_nuevas=False):
+    conexion = sqlite3.connect(ruta_db)
+    cursor = conexion.cursor()
+    condiciones = ["estado != 'descartada'"]
+    params = []
+
+    if solo_nuevas:
+        condiciones.append("COALESCE(reportado_en_pdf, 0) = 0")
+    if empresa:
+        condiciones.append("LOWER(COALESCE(empresa, '')) LIKE ?")
+        params.append(f"%{empresa.lower()}%")
+    if puesto:
+        condiciones.append("LOWER(COALESCE(puesto, '')) LIKE ?")
+        params.append(f"%{puesto.lower()}%")
+    if desde_fecha:
+        condiciones.append("COALESCE(fecha_publicacion, substr(fecha_visto, 1, 10)) >= ?")
+        params.append(desde_fecha)
+
+    sql = f"""
+        SELECT id, estado, match_porcentaje, puesto, empresa, modalidad, ingles, skills_faltantes, url, fecha_publicacion
+        FROM ofertas
+        WHERE {' AND '.join(condiciones)}
+        ORDER BY match_porcentaje DESC, id DESC
+    """
+    cursor.execute(sql, params)
+    filas = cursor.fetchall()
+    conexion.close()
+    return filas
 
 
 if __name__ == "__main__":
