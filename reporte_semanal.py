@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 from datetime import datetime
 from fpdf import FPDF
@@ -16,7 +17,33 @@ def _expr_fecha(alias=""):
     return f"COALESCE(NULLIF(substr({pref}fecha_publicacion, 1, 10), ''), substr({pref}fecha_visto, 1, 10))"
 
 
+def _diagnosticar_y_validar_db(ruta_db):
+    if not os.path.exists(ruta_db):
+        print(f"[DB] {ruta_db} no existe; se creara nueva.")
+        return
+
+    tam = os.path.getsize(ruta_db)
+    with open(ruta_db, "rb") as f:
+        cabecera = f.read(16)
+    print(f"[DB] {ruta_db} | tam={tam} bytes | cabecera={cabecera!r}")
+
+    try:
+        con = sqlite3.connect(ruta_db)
+        res = con.execute("PRAGMA quick_check").fetchone()
+        con.close()
+        if not res or res[0] != "ok":
+            raise sqlite3.DatabaseError(f"quick_check fallo: {res}")
+    except sqlite3.DatabaseError as exc:
+        respaldo = f"{ruta_db}.corrupta"
+        print(f"[DB] ADVERTENCIA: {ruta_db} no es valida ({exc}). Respaldando en {respaldo}...")
+        if os.path.exists(respaldo):
+            os.remove(respaldo)
+        os.replace(ruta_db, respaldo)
+
+
 def generar_pdf_semanal(ruta_db="ofertas.db", ruta_salida="reporte_semanal.pdf", dias=7):
+    _diagnosticar_y_validar_db(ruta_db)
+
     conexion = sqlite3.connect(ruta_db)
     inicializar_db(conexion)
     cursor = conexion.cursor()

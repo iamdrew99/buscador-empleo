@@ -32,6 +32,12 @@ jobs:
       - name: Instalar dependencias
         run: pip install -r requirements.txt
 
+      - name: Diagnostico ofertas.db
+        run: |
+          pwd
+          ls -la ofertas.db || true
+          head -c 16 ofertas.db | od -An -tx1 -tc || true
+
       - name: Ejecutar pipeline
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
